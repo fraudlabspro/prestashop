@@ -1,6 +1,6 @@
 <?php
 
-/*
+/**
 * 2013-2026 FraudLabs Pro
 *
 * Permission is hereby granted, free of charge, to any person obtaining a copy of this software
@@ -19,7 +19,7 @@
 * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 *
 * @author FraudLabs Pro <support@fraudlabspro.com>
-* @copyright  2013-2025 FraudLabs Pro
+* @copyright  2013-2026 FraudLabs Pro
 * @license https://opensource.org/licenses/MIT
 */
 
@@ -38,11 +38,23 @@ class FraudLabsPro extends Module
 {
 	private $container;
 
+	/** @var string */
+	private $emailSupport;
+
+	/** @var string */
+	private $uri_path;
+
+	/** @var string */
+	private $images_dir;
+
+	/** @var string */
+	private $template_dir;
+
 	public function __construct()
 	{
 		$this->name = 'fraudlabspro';
 		$this->tab = 'payment_security';
-		$this->version = '2.5.1';
+		$this->version = '2.6.0';
 		$this->author = 'FraudLabs Pro';
 		$this->emailSupport = 'support@fraudlabspro.com';
 		$this->module_key = 'cdb22a61c7ec8d1f900f6c162ad96caa';
@@ -93,9 +105,7 @@ class FraudLabsPro extends Module
 		return (parent::install() && $this->registerHooks());
 	}
 
-	/**
-	 * Install PrestaShop Integration Framework Components.
-	 */
+	/** Install framework dependencies. */
 	public function installDependencies()
 	{
 		$moduleManager = ModuleManagerBuilder::getInstance()->build();
@@ -139,11 +149,7 @@ class FraudLabsPro extends Module
 		return parent::uninstall();
 	}
 
-	/**
-	 * Retrieve service.
-	 *
-	 * @param string $serviceName
-	 */
+	/** Get a container service. */
 	public function getService($serviceName)
 	{
 		return $this->container->getService($serviceName);
@@ -182,7 +188,10 @@ class FraudLabsPro extends Module
 
 		if ($moduleManager->isInstalled('ps_eventbus')) {
 			$eventbusModule = \Module::getInstanceByName('ps_eventbus');
-			if (version_compare($eventbusModule->version, '1.9.0', '>=')) {
+
+			if ($eventbusModule instanceof Module
+				&& version_compare($eventbusModule->version, '1.9.0', '>=')
+				&& method_exists($eventbusModule, 'getService')) {
 				$eventbusPresenterService = $eventbusModule->getService('PrestaShop\Module\PsEventbus\Service\PresenterService');
 
 				$this->context->smarty->assign('urlCloudsync', 'https://assets.prestashop3.com/ext/cloudsync-merchant-sync-consent/latest/cloudsync-cdc.js');
@@ -193,16 +202,10 @@ class FraudLabsPro extends Module
 			}
 		}
 
-		/**********************
-		 * PrestaShop Billing *
-		 * *******************/
-
-		// Load context for PsBilling
+		// PrestaShop Billing
 		$billingFacade = $this->getService('fraudlabspro.ps_billings_facade');
-		// $partnerLogo = $this->getLocalPath() . 'logo.png';
 		$partnerLogo = $this->getLocalPath() . 'views/img/logo.png';
 
-		// Billing
 		Media::addJsDef($billingFacade->present([
 			'logo'         => $partnerLogo,
 			'tosUrl'       => 'https://www.fraudlabspro.com/terms-of-service',
@@ -261,7 +264,6 @@ class FraudLabsPro extends Module
 			return;
 		}
 
-		// This now uses the improved getClientIp() method for consistent IP detection.
 		Db::getInstance()->Execute('INSERT IGNORE INTO `' . _DB_PREFIX_ . 'flp_order_ip` VALUES(' . (int) $params['cart']->id . ', "' . pSQL($this->getClientIp()) . '")');
 	}
 
@@ -276,7 +278,9 @@ class FraudLabsPro extends Module
 		$address_invoice = new Address((int) $params['order']->id_address_invoice);
 		$default_currency = new Currency((int) Configuration::get('PS_CURRENCY_DEFAULT'));
 
-		if ($address_delivery->id_state !== null || $address_delivery->id_state != '') {
+		$delivery_state = null;
+
+		if (!empty($address_delivery->id_state)) {
 			$delivery_state = new State((int) $address_delivery->id_state);
 		}
 
@@ -302,6 +306,10 @@ class FraudLabsPro extends Module
 			$bill_state = $State->iso_code;
 		}
 
+		$ship_method = $this->isLocalPickup(new Carrier((int) $params['order']->id_carrier))
+			? 'local_pickup'
+			: 'standard_delivery';
+
 		$response = Tools::file_get_contents('https://api.fraudlabspro.com/v2/order/screen', false, stream_context_create([
 			'http' => [
 				'timeout' => 10,
@@ -323,16 +331,16 @@ class FraudLabsPro extends Module
 					'user_phone'      => $address_invoice->phone,
 					'ship_addr'       => trim($address_delivery->address1 . ' ' . $address_delivery->address2),
 					'ship_city'       => $address_delivery->city,
-					'ship_state'      => (Tools::getIsset($delivery_state->iso_code)) ? $delivery_state->iso_code : '',
+					'ship_state'      => ($delivery_state !== null) ? $delivery_state->iso_code : '',
 					'ship_zip_code'   => $address_delivery->postcode,
 					'ship_country'    => Country::getIsoById((int) $address_delivery->id_country),
+					'ship_method'     => $ship_method,
 					'amount'          => $params['order']->total_paid,
 					'quantity'        => $quantity,
 					'currency'        => $default_currency->iso_code,
 					'user_order_id'   => $params['order']->id,
 					'payment_gateway' => $params['order']->payment,
 					'items'           => implode(',', $items),
-					'flp_checksum'    => Context::getContext()->cookie->flp_checksum,
 					'format'          => 'json',
 					'source'          => 'prestashop',
 					'source_version'  => $this->version,
@@ -468,7 +476,7 @@ class FraudLabsPro extends Module
 			if (($json = json_decode($response)) !== null) {
 				if (preg_match('/Micro/', $json->plan_name)) {
 					$showUpgrade = true;
-				} elseif (isset($row['flp_rules'])) {
+				} else {
 					$triggeredRules = $row['flp_rules'];
 				}
 			}
@@ -622,20 +630,43 @@ class FraudLabsPro extends Module
 	{
 		$realIpHeader = Configuration::get('FLP_REAL_IP_HEADER');
 
-		// Check if a custom header is configured and exists.
+		// Use the configured header when present.
 		if ($realIpHeader && isset($_SERVER[$realIpHeader])) {
-			// Headers like X-Forwarded-For can contain a list of IPs. The client IP is typically the first one.
+			// X-Forwarded-For may list several IPs; the first is the client.
 			$ips = explode(',', $_SERVER[$realIpHeader]);
 			$ip = trim($ips[0]);
 
-			// Validate that the retrieved value is a valid IP address.
+			// Must be a valid IP.
 			if (filter_var($ip, FILTER_VALIDATE_IP)) {
 				return $ip;
 			}
 		}
 
-		// Fallback to the standard remote address.
+		// Fall back to REMOTE_ADDR.
 		return $_SERVER['REMOTE_ADDR'];
+	}
+
+	/** Detect pickup / click and collect carriers. */
+	private function isLocalPickup($carrier)
+	{
+		if (!Validate::isLoadedObject($carrier)) {
+			return false;
+		}
+
+		// Carrier "0" is shown as the shop name (pickup convention)
+		if (trim((string) $carrier->name) === '0') {
+			return true;
+		}
+
+		$name = Tools::strtolower((string) $carrier->name);
+
+		foreach (['pickup', 'pick up', 'pick-up', 'collect', 'in-store', 'in store', 'curbside'] as $keyword) {
+			if (strpos($name, $keyword) !== false) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	private function hastIt($s)
