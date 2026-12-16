@@ -1,7 +1,7 @@
 <?php
 
-/*
-* 2013-2023 FraudLabs Pro
+/**
+* 2013-2026 FraudLabs Pro
 *
 * Permission is hereby granted, free of charge, to any person obtaining a copy of this software
 * and associated documentation files (the "Software"), to deal in the Software without restriction,
@@ -19,7 +19,7 @@
 * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 *
 *  @author FraudLabs Pro <support@fraudlabspro.com>
-*  @copyright  2013-2023 FraudLabs Pro
+*  @copyright  2013-2026 FraudLabs Pro
 *  @license https://opensource.org/licenses/MIT (MIT)
 */
 

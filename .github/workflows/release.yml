@@ -1,0 +1,58 @@
+name: Release Package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v4
+
+      - name: Read version from config.xml
+        id: version
+        run: |
+          version=$(sed -n 's|.*<version>\(.*\)</version>.*|\1|p' config.xml | head -n1 | sed 's|<!\[CDATA\[||; s|\]\]>||' | tr -d '[:space:]')
+          if [ -z "$version" ]; then
+            echo "::error::Could not read <version> from config.xml"
+            exit 1
+          fi
+          if [ "$GITHUB_EVENT_NAME" = "release" ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            if [ "$tag" != "$version" ]; then
+              echo "::error::Release tag '$GITHUB_REF_NAME' does not match config.xml version '$version'"
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/fraudlabspro
+          cp -R .htaccess composer.json config.xml fraudlabspro.php index.php logo.png config views build/fraudlabspro/
+          cd build
+          zip -r -X "v${VERSION}-fraudlabspro.zip" fraudlabspro
+          unzip -l "v${VERSION}-fraudlabspro.zip"
+
+      - name: Upload package to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release upload "$GITHUB_REF_NAME" "build/v${VERSION}-fraudlabspro.zip" --clobber
+
+      - name: Upload artifact
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: v${{ steps.version.outputs.version }}-fraudlabspro
+          path: build/v${{ steps.version.outputs.version }}-fraudlabspro.zip

@@ -54,7 +54,7 @@ class FraudLabsPro extends Module
 	{
 		$this->name = 'fraudlabspro';
 		$this->tab = 'payment_security';
-		$this->version = '2.6.0';
+		$this->version = '2.7.0';
 		$this->author = 'FraudLabs Pro';
 		$this->emailSupport = 'support@fraudlabspro.com';
 		$this->module_key = 'cdb22a61c7ec8d1f900f6c162ad96caa';
@@ -293,7 +293,27 @@ class FraudLabsPro extends Module
 		foreach ($product_list as $product) {
 			$quantity += $product['product_quantity'];
 
-			$items[] = $product['reference'] . ':' . $product['product_quantity'] . ':' . (($product['is_virtual'] == '1') ? 'virtual' : (($product['download_hash']) ? 'downloadable' : 'physical'));
+			if (!empty($product['download_hash'])) {
+				$item_type = 'downloadable';
+			} elseif (!empty($product['is_virtual'])) {
+				$item_type = 'virtual';
+			} else {
+				$item_type = 'physical';
+			}
+
+			$sku = !empty($product['product_reference']) ? $product['product_reference'] : (isset($product['reference']) ? $product['reference'] : '');
+
+			if ($sku === '') {
+				$sku = (string) $product['product_id'];
+			}
+
+			$items[] = [
+				'sku'      => $sku,
+				'quantity' => (int) $product['product_quantity'],
+				'price'    => round((float) $product['unit_price_tax_incl'], 2),
+				'type'     => $item_type,
+				'name'     => $product['product_name'],
+			];
 		}
 
 		$ip_from_cart = Db::getInstance()->getValue('SELECT `ip` FROM  `' . _DB_PREFIX_ . 'flp_order_ip` WHERE `id_cart` = "' . ((int) $params['cart']->id) . '"');
@@ -340,7 +360,7 @@ class FraudLabsPro extends Module
 					'currency'        => $default_currency->iso_code,
 					'user_order_id'   => $params['order']->id,
 					'payment_gateway' => $params['order']->payment,
-					'items'           => implode(',', $items),
+					'items'           => json_encode($items),
 					'format'          => 'json',
 					'source'          => 'prestashop',
 					'source_version'  => $this->version,
